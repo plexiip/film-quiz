@@ -151,16 +151,12 @@ function load() {
     else if (old?.sessions.length) db = {
       game: old.sessions.find(x => x.id === old.current) || old.sessions.at(-1),
       seen: [...new Set(old.sessions.flatMap(x => x.films.slice(0, x.pos).map(f => f[0])))] };
-    // Frühere Versionen speicherten pro Film eine Liste von Spielern.
-    const won = db.game?.won || {};
-    for (const i in won) if (Array.isArray(won[i])) won[i] = won[i].length > 0;
   } catch { storageOk = false; }
 }
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { storageOk = false; }
 }
 const esc = t => String(t).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-const points = g => Object.values(g.won).filter(Boolean).length;
 
 function shuffle(list) {
   const a = [...list];
@@ -188,16 +184,14 @@ function viewStart() {
 
 function viewGame(g) {
   const [title, text] = g.films[g.pos];
-  return `<div class="row"><span class="grow">Film ${g.pos + 1} von ${g.films.length} · <b>${points(g)} gewusst</b></span>${resetButton}</div>
+  return `<div class="row"><span class="grow">Film ${g.pos + 1} von ${g.films.length}</span>${resetButton}</div>
     <div class="card" aria-live="polite"><p>${esc(text)}</p>${g.shown ? `<p class="film">${esc(title)}</p>` : ""}</div>
-    <div class="row">${g.shown
-      ? `<button class="main grow" data-do="yes">Gewusst</button><button class="main grow" data-do="no">Nicht gewusst</button>`
-      : `<button class="main grow" id="go" data-do="show">Auflösen</button>`}</div>
+    <div class="row"><button class="main grow" id="go" data-do="next">Weiter</button></div>
     ${g.pos ? `<p class="row back"><button data-do="back">Zurück</button></p>` : ""}`;
 }
 
 function viewEnd(g) {
-  return `<h1>${points(g)} von ${g.films.length} gewusst</h1><p class="soft">Alle Filme gespielt.</p>
+  return `<h1>Geschafft!</h1><p class="soft">Alle ${g.films.length} Filme gespielt.</p>
     <div class="row"><button data-do="back">Zurück</button>${resetButton}</div>`;
 }
 
@@ -211,7 +205,7 @@ app.addEventListener("click", e => {
   const b = e.target.closest("[data-do]"), g = db.game;
   if (!b) return;
   switch (b.dataset.do) {
-    case "start": db.game = { films: draw(), pos: 0, shown: false, won: {} }; break;
+    case "start": db.game = { films: draw(), pos: 0, shown: false }; break;
     case "reset":
       // Zurücksetzen braucht einen zweiten Klick.
       if (!b.dataset.armed) {
@@ -221,17 +215,15 @@ app.addEventListener("click", e => {
         return;
       }
       db.game = null; break;
-    case "show": {
-      g.shown = true;
+    // Erst die Antwort zeigen, beim nächsten Druck den nächsten Film.
+    case "next": {
       const title = g.films[g.pos][0];
+      if (g.shown) { g.pos++; g.shown = false; break; }
+      g.shown = true;
       if (!db.seen.includes(title)) db.seen.push(title);
       break;
     }
-    case "yes": case "no":
-      g.won[g.pos] = b.dataset.do === "yes";
-      g.pos++; g.shown = false; break;
-    // Zurück öffnet den vorigen Film zur Korrektur, seine Wertung wird neu vergeben.
-    case "back": g.pos--; g.shown = true; delete g.won[g.pos]; break;
+    case "back": g.pos--; g.shown = true; break;
   }
   save(); render();
 });

@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Filmquiz</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%238e1220'/><path d='M12 9l12 7-12 7z' fill='white'/></svg>">
+<style>
+:root{color-scheme:dark;--bg:#7d0f1d;--deep:#5c0812;--line:#b5535f;--ink:#fff;--soft:#f6d3d6;--card:#fff;--dark:#2a0509}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:820px;margin:auto;padding:24px 16px 48px}
+h1{font-size:clamp(32px,7vw,48px);line-height:1.05;margin:0 0 6px}
+h2{font-size:22px;margin:36px 0 10px}
+p{margin:0 0 12px}
+.soft{color:var(--soft)}
+button,input,select{font:inherit;min-height:48px;border-radius:8px;border:1px solid var(--line);padding:8px 16px}
+button{background:transparent;color:inherit;cursor:pointer}
+button:hover{background:var(--deep)}
+.main{background:#fff;color:var(--dark);border-color:#fff;font-weight:700}
+.main:hover{background:var(--soft)}
+button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:3px solid #fff;outline-offset:3px}
+input,select{width:100%;background:var(--deep);color:#fff}
+input::placeholder{color:#d9a3a9}
+label{display:block;margin-bottom:14px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.grow{flex:1 1 200px}
+.session{border-top:1px solid var(--line);padding:14px 0}
+.session strong{display:block;font-size:19px;overflow-wrap:anywhere}
+.card{background:var(--card);color:var(--dark);border-radius:12px;min-height:270px;margin:18px 0;padding:clamp(22px,6vw,48px);display:flex;flex-direction:column;justify-content:center;text-align:center}
+.card p{margin:0;font-size:clamp(23px,4.6vw,36px);line-height:1.25;text-wrap:balance}
+.card .film{margin-top:24px;padding-top:20px;border-top:2px solid var(--bg);color:var(--bg);font-weight:800}
+.players{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:0 0 18px}
+.player{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:56px;text-align:left}
+.player span{overflow-wrap:anywhere}
+.player b{font-size:24px}
+.player:disabled{opacity:1}
+.player[aria-pressed=true]{background:#fff;color:var(--dark);border-color:#fff}
+ol{list-style:none;padding:0;margin:20px 0}
+li{display:flex;gap:16px;border-top:1px solid var(--line);padding:12px 0;font-size:20px}
+li span{flex:1;overflow-wrap:anywhere}
+li.first{font-size:30px;font-weight:800}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+// ---------------------------------------------------------------
+// FILME: pro Zeile ["Titel", "Beschreibung"]. Einfach ergänzen oder ändern.
+// ---------------------------------------------------------------
+const FILME = [
+  ["Titanic", "Auf der Tür wäre vielleicht noch Platz gewesen."],
+  ["Findet Nemo", "Alleinerziehender Vater durchquert mit vergesslicher Begleitung den Ozean."],
+  ["Der Herr der Ringe", "Sehr lange Wanderung, um Schmuck zu entsorgen."],
+  ["Forrest Gump", "Mann erzählt Fremden an der Bushaltestelle sein Leben."],
+  ["Cast Away – Verschollen", "Paketmanager freundet sich mit einem Volleyball an."],
+  ["Kevin – Allein zu Haus", "Kind verletzt zwei Handwerker mit Haushaltsgegenständen."],
+  ["Jurassic Park", "Freizeitpark scheitert schon vor der Eröffnung am Personal und am Zaun."],
+  ["Der weiße Hai", "Bürgermeister will den Strand trotzdem offen lassen."],
+  ["Matrix", "Büroangestellter nimmt Tablette von einem Fremden und lernt Kung-Fu."],
+  ["Inception", "Team schläft im Flugzeug ein, um jemandem eine Idee einzureden."],
+  ["The Sixth Sense", "Kinderpsychologe merkt sehr spät, warum ihm kaum jemand antwortet."],
+  ["Fight Club", "Schlafloser Mann gründet einen Verein, über den man nicht sprechen darf."],
+  ["Pulp Fiction", "Zwei Kollegen reden über Burger und holen einen Koffer ab."],
+  ["Zurück in die Zukunft", "Teenager muss verhindern, dass sich seine Mutter in ihn verliebt."],
+  ["Terminator", "Nackter Mann verlangt Kleidung, Stiefel und ein Motorrad. Eine Kellnerin muss fliehen."],
+  ["E.T. – Der Außerirdische", "Kind versteckt Besuch im Schrank, der dringend telefonieren möchte."],
+  ["Der König der Löwen", "Onkel übernimmt den Familienbetrieb, Erbe zieht zu zwei Insektenessern."],
+  ["Die Eiskönigin", "Frau friert das Königreich ein und singt darüber, dass es ihr egal ist."],
+  ["Ratatouille", "Schädling verbessert die Küche eines Pariser Restaurants."],
+  ["Oben", "Rentner entzieht sich dem Altersheim samt Eigenheim."],
+  ["WALL·E", "Müllpresse verliebt sich in ein deutlich moderneres Gerät."],
+  ["Toy Story", "Cowboy ist eifersüchtig auf den neuen Mitbewohner, der glaubt, fliegen zu können."],
+  ["Shrek", "Grundbesitzer will nur seine Ruhe im Sumpf und muss dafür eine Prinzessin abholen."],
+  ["Die Schöne und das Biest", "Leserin zieht zu einem schlecht gelaunten Mann mit sprechendem Geschirr."],
+  ["Arielle, die Meerjungfrau", "Mädchen gibt ihre Stimme für Beine und einen Mann, den sie kaum kennt."],
+  ["Schindlers Liste", "Fabrikant gibt sein Vermögen aus, um Namen auf ein Papier zu setzen."],
+  ["Das Schweigen der Lämmer", "Polizeischülerin holt sich Rat bei einem Feinschmecker hinter Glas."],
+  ["Shining", "Schriftsteller mit Schreibblockade bekommt der Winterjob im Hotel nicht."],
+  ["Psycho", "Hotelgast bereut die Dusche."],
+  ["Alien", "Beim Essen an Bord kommt etwas hoch. Die Katze überlebt."],
+  ["Gladiator", "General wird Sklave und fragt das Publikum, ob es gut unterhalten wird."],
+  ["Braveheart", "Schotte mit blauem Gesicht hält vor der Schlacht eine Rede über Freiheit."],
+  ["Star Wars: Eine neue Hoffnung", "Bauernjunge sprengt mit einem gut gezielten Schuss ein sehr teures Bauprojekt."],
+  ["Harry Potter und der Stein der Weisen", "Junge aus dem Schrank unter der Treppe wechselt auf ein Internat."],
+  ["Fluch der Karibik", "Kapitän ohne Schiff legt sich mit einer Crew an, die nur bei Mondlicht ehrlich aussieht."],
+  ["The Dark Knight", "Clown stiftet Chaos, Millionär verstellt dagegen seine Stimme."],
+  ["Spider-Man", "Schüler wird von einem Tier gebissen und näht sich danach einen Anzug."],
+  ["Avatar – Aufbruch nach Pandora", "Soldat wechselt im Schlaf die Seite und die Hautfarbe zu Blau."],
+  ["Interstellar", "Vater geht kurz auf einen Wasserplaneten und verpasst 23 Jahre."],
+  ["Der Marsianer", "Zurückgelassener Botaniker überlebt mit Kartoffeln."],
+  ["Gravity", "Frau hat bei der Arbeit sehr weit oben einen sehr schlechten Tag."],
+  ["Catch Me If You Can", "Jugendlicher ist Pilot, Arzt und Anwalt, ohne je etwas davon gelernt zu haben."],
+  ["The Wolf of Wall Street", "Börsenmakler kriecht in Zeitlupe zu seinem Sportwagen."],
+  ["Pretty Woman", "Geschäftsmann bucht Begleitung für eine Woche und bezahlt den Einkaufsbummel."],
+  ["Dirty Dancing", "Tochter trägt im Familienurlaub eine Melone und lernt eine Hebefigur."],
+  ["Tatsächlich … Liebe", "Zehn Paare, ein Weihnachten, ein Premierminister, der durchs Haus tanzt."],
+  ["Und täglich grüßt das Murmeltier", "Wettermann hat immer wieder denselben schlechten Tag."],
+  ["Die Truman Show", "Versicherungsangestellter entdeckt, dass sein Himmel eine Tür hat."],
+  ["Hangover", "Drei Freunde suchen den Bräutigam und finden einen Tiger."],
+  ["Ziemlich beste Freunde", "Reicher Mann stellt den Bewerber ein, der nur eine Unterschrift wollte."],
+  ["Das Leben der Anderen", "Mann mit Kopfhörern entwickelt Mitgefühl für die Leute unter ihm."],
+  ["Good Bye, Lenin!", "Sohn verschweigt seiner Mutter den Untergang eines Staates. Gurken helfen."],
+  ["Lola rennt", "Rothaarige braucht 100.000 Mark in 20 Minuten und drei Versuche."],
+  ["Der Schuh des Manitu", "Zwei Blutsbrüder machen Schulden für einen Saloon, der sofort einstürzt."],
+  ["Fack ju Göhte", "Ex-Häftling wird Lehrer, weil seine Beute unter der Turnhalle liegt."],
+  ["Das Boot", "Viele verschwitzte Männer auf engem Raum lauschen einem Ping."],
+  ["Parasite", "Eine Familie bekommt nacheinander vier Jobs im selben Haus. Der Keller ist schon belegt."],
+  ["Joker", "Erfolgloser Komiker tanzt auf einer Treppe."],
+  ["Barbie", "Puppe bekommt Plattfüße und fährt in die echte Welt. Ihr Freund entdeckt Pferde."],
+  ["Oppenheimer", "Physiker leitet erfolgreich ein Projekt und hat danach ein schlechtes Gewissen."]
+];
+
+const KEY = "filmquiz";
+const app = document.getElementById("app");
+let db = { sessions: [], current: null }, storageOk = true;
+
+function load() {
+  try { db = JSON.parse(localStorage.getItem(KEY)) || db; } catch { storageOk = false; }
+}
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { storageOk = false; }
+}
+const esc = t => String(t).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const current = () => db.sessions.find(s => s.id === db.current);
+// Punkte werden aus den Rundensiegern berechnet, so bleiben Korrekturen immer stimmig.
+const points = (s, p) => Object.values(s.won).filter(w => w.includes(p)).length;
+
+function shuffle(list) {
+  const a = [...list];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+// Filme, die in einer gespeicherten Session schon liefen, kommen zuletzt dran.
+function draw(count) {
+  const seen = new Set(db.sessions.flatMap(s => s.films.slice(0, s.pos + 1).map(f => f[0])));
+  const mixed = shuffle(FILME);
+  return [...mixed.filter(f => !seen.has(f[0])), ...mixed.filter(f => seen.has(f[0]))].slice(0, count);
+}
+
+function viewStart() {
+  const list = [...db.sessions].reverse().map(s => `
+    <div class="session row">
+      <div class="grow"><strong>${esc(s.name)}</strong>
+        <span class="soft">${s.pos < s.films.length ? `Film ${s.pos + 1} von ${s.films.length}` : "Beendet"} ·
+        ${s.players.map((n, p) => `${esc(n)} ${points(s, p)}`).join(", ")}</span></div>
+      <button class="main" data-do="open" data-id="${s.id}">${s.pos < s.films.length ? "Weiterspielen" : "Ergebnis"}</button>
+      <button data-do="reset" data-id="${s.id}" data-confirm="Wirklich zurücksetzen?">Zurücksetzen</button>
+      <button data-do="delete" data-id="${s.id}" data-confirm="Wirklich löschen?">Löschen</button>
+    </div>`).join("");
+  return `<h1>Filmquiz</h1>
+    <p class="soft">Eine knappe Beschreibung. Welcher Film ist es?</p>
+    ${storageOk ? "" : "<p><strong>Dieser Browser speichert nichts. Der Spielstand geht beim Schließen verloren.</strong></p>"}
+    ${list ? `<h2>Gespeicherte Sessions</h2>${list}` : ""}
+    <h2>Neue Session</h2>
+    <form id="new">
+      <label>Spieler oder Teams, mit Komma getrennt
+        <input id="players" required placeholder="Anna, Ben, Team Sofa" autocomplete="off"></label>
+      <label>Name der Session (optional)
+        <input id="name" maxlength="60" placeholder="Spieleabend ${new Date().toLocaleDateString("de-DE")}" autocomplete="off"></label>
+      <label>Anzahl Filme
+        <select id="count">${[10, 20, 30].filter(n => n < FILME.length).map(n => `<option${n === 20 ? " selected" : ""}>${n}</option>`).join("")}
+        <option value="${FILME.length}">Alle (${FILME.length})</option></select></label>
+      <button class="main">Los geht’s</button>
+    </form>`;
+}
+
+function viewGame(s) {
+  const [title, text] = s.films[s.pos], won = s.won[s.pos] || [];
+  return `<div class="row"><span class="grow">${esc(s.name)} · Film ${s.pos + 1} von ${s.films.length}</span>
+      <button data-do="home">Sessions</button></div>
+    <div class="card" aria-live="polite"><p>${esc(text)}</p>${s.shown ? `<p class="film">${esc(title)}</p>` : ""}</div>
+    <p class="soft">${s.shown ? "Wer hat’s gewusst? Antippen gibt einen Punkt, nochmal antippen nimmt ihn zurück." : "Erst raten, dann auflösen."}</p>
+    <div class="players">${s.players.map((n, p) => `<button class="player" id="p${p}" data-do="point" data-p="${p}"
+      aria-pressed="${won.includes(p)}"${s.shown ? "" : " disabled"}><span>${esc(n)}</span><b>${points(s, p)}</b></button>`).join("")}</div>
+    <div class="row"><button data-do="back"${s.pos ? "" : " disabled"}>Zurück</button>
+      ${s.shown ? `<button class="main grow" id="go" data-do="next">${s.pos + 1 < s.films.length ? "Nächster Film" : "Zum Ergebnis"}</button>`
+                : `<button class="main grow" id="go" data-do="show">Auflösen</button>`}</div>`;
+}
+
+function viewEnd(s) {
+  const rank = s.players.map((n, p) => ({ n, v: points(s, p) })).sort((a, b) => b.v - a.v);
+  return `<h1>Ergebnis</h1><p class="soft">${esc(s.name)} · ${s.films.length} Filme</p>
+    <ol>${rank.map(r => { const place = rank.findIndex(x => x.v === r.v) + 1;
+      return `<li class="${place === 1 ? "first" : ""}">${place}. <span>${esc(r.n)}</span><b>${r.v}</b></li>`; }).join("")}</ol>
+    <div class="row"><button data-do="back">Zurück</button>
+      <button data-do="reset" data-id="${s.id}" data-confirm="Wirklich zurücksetzen?">Nochmal mit neuen Filmen</button>
+      <button class="main" data-do="home">Sessions</button></div>`;
+}
+
+function render(focusId) {
+  const s = current();
+  app.innerHTML = !s ? viewStart() : s.pos < s.films.length ? viewGame(s) : viewEnd(s);
+  document.getElementById(focusId)?.focus({ preventScroll: true });
+}
+
+app.addEventListener("submit", e => {
+  e.preventDefault();
+  const val = id => document.getElementById(id).value.trim();
+  const players = [...new Set(val("players").split(",").map(n => n.trim()).filter(Boolean))];
+  if (!players.length) return document.getElementById("players").focus();
+  const s = { id: Date.now().toString(36), name: val("name") || "Spieleabend " + new Date().toLocaleDateString("de-DE"),
+    players, films: draw(+val("count")), pos: 0, shown: false, won: {} };
+  db.sessions.push(s);
+  db.current = s.id;
+  save(); render("go"); scrollTo(0, 0);
+});
+
+app.addEventListener("click", e => {
+  const b = e.target.closest("[data-do]");
+  if (!b) return;
+  // Zurücksetzen und Löschen brauchen einen zweiten Klick.
+  if (b.dataset.confirm && !b.dataset.armed) {
+    const old = b.textContent;
+    b.dataset.armed = 1;
+    b.textContent = b.dataset.confirm;
+    setTimeout(() => { delete b.dataset.armed; b.textContent = old; }, 3000);
+    return;
+  }
+  const s = b.dataset.id ? db.sessions.find(x => x.id === b.dataset.id) : current();
+  let focus = "go";
+  switch (b.dataset.do) {
+    case "home": db.current = null; break;
+    case "open": db.current = s.id; break;
+    case "delete": db.sessions = db.sessions.filter(x => x !== s); break;
+    case "reset": Object.assign(s, { films: draw(s.films.length), pos: 0, shown: false, won: {} }); break;
+    case "show": s.shown = true; break;
+    case "next": s.pos++; s.shown = false; break;
+    case "back": s.pos--; s.shown = true; break;
+    case "point": {
+      const p = +b.dataset.p, w = s.won[s.pos] || [];
+      s.won[s.pos] = w.includes(p) ? w.filter(x => x !== p) : [...w, p];
+      focus = b.id;
+    }
+  }
+  save(); render(focus);
+});
+
+// Änderungen aus einem zweiten Tab übernehmen, statt sie zu überschreiben.
+addEventListener("storage", e => { if (e.key === KEY) { load(); render(); } });
+
+load();
+render("go");
+</script>
+</body>
+</html>

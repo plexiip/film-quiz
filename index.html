@@ -13,31 +13,19 @@ main{max-width:820px;margin:auto;padding:24px 16px 48px}
 h1{font-size:clamp(32px,7vw,48px);line-height:1.05;margin:0 0 6px}
 p{margin:0 0 12px}
 .soft{color:var(--soft)}
-button,input{font:inherit;min-height:48px;border-radius:8px;border:1px solid var(--line);padding:8px 16px}
+button{font:inherit;min-height:48px;border-radius:8px;border:1px solid var(--line);padding:8px 16px}
 button{background:transparent;color:inherit;cursor:pointer}
 button:hover{background:var(--deep)}
 .main{background:#fff;color:var(--dark);border-color:#fff;font-weight:700}
 .main:hover{background:var(--soft)}
 button:disabled{opacity:.4;cursor:default}
 :focus-visible{outline:3px solid #fff;outline-offset:3px}
-input{width:100%;background:var(--deep);color:#fff}
-input::placeholder{color:#d9a3a9}
-label{display:block;margin-bottom:14px}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
-.grow{flex:1 1 200px}
+.grow{flex:1 1 140px}
+.back{margin-top:18px}
 .card{background:var(--card);color:var(--dark);border-radius:12px;min-height:270px;margin:18px 0;padding:clamp(22px,6vw,48px);display:flex;flex-direction:column;justify-content:center;text-align:center}
 .card p{margin:0;font-size:clamp(23px,4.6vw,36px);line-height:1.25;text-wrap:balance}
 .card .film{margin-top:24px;padding-top:20px;border-top:2px solid var(--bg);color:var(--bg);font-weight:800}
-.players{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:0 0 18px}
-.player{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:56px;text-align:left}
-.player span{overflow-wrap:anywhere}
-.player b{font-size:24px}
-.player:disabled{opacity:1}
-.player[aria-pressed=true]{background:#fff;color:var(--dark);border-color:#fff}
-ol{list-style:none;padding:0;margin:20px 0}
-li{display:flex;gap:16px;border-top:1px solid var(--line);padding:12px 0;font-size:20px}
-li span{flex:1;overflow-wrap:anywhere}
-li.first{font-size:30px;font-weight:800}
 </style>
 </head>
 <body>
@@ -151,26 +139,28 @@ const FILME = [
 
 const KEY = "filmquiz2";
 const app = document.getElementById("app");
-// game: laufendes Spiel oder null. names: zuletzt eingegebene Spieler. seen: schon aufgelöste Filme.
-let db = { game: null, names: "", seen: [] }, storageOk = true;
+// game: laufendes Spiel oder null. seen: schon aufgelöste Filme.
+let db = { game: null, seen: [] }, storageOk = true;
 
 function load() {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY));
-    if (saved) { db = saved; return; }
-    // Laufendes Spiel aus der früheren Version mit mehreren Sessions übernehmen.
-    const old = JSON.parse(localStorage.getItem("filmquiz"));
-    const s = old?.sessions.find(x => x.id === old.current) || old?.sessions.at(-1);
-    if (s) db = { game: s, names: s.players.join(", "),
+    // Erste Version mit mehreren Sessions: das zuletzt offene Spiel übernehmen.
+    const old = !saved && JSON.parse(localStorage.getItem("filmquiz"));
+    if (saved) db = { game: saved.game, seen: saved.seen };
+    else if (old?.sessions.length) db = {
+      game: old.sessions.find(x => x.id === old.current) || old.sessions.at(-1),
       seen: [...new Set(old.sessions.flatMap(x => x.films.slice(0, x.pos).map(f => f[0])))] };
+    // Frühere Versionen speicherten pro Film eine Liste von Spielern.
+    const won = db.game?.won || {};
+    for (const i in won) if (Array.isArray(won[i])) won[i] = won[i].length > 0;
   } catch { storageOk = false; }
 }
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { storageOk = false; }
 }
 const esc = t => String(t).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-// Punkte werden aus den Rundensiegern berechnet, so bleiben Korrekturen immer stimmig.
-const points = (g, p) => Object.values(g.won).filter(w => w.includes(p)).length;
+const points = g => Object.values(g.won).filter(Boolean).length;
 
 function shuffle(list) {
   const a = [...list];
@@ -187,90 +177,70 @@ function draw() {
   return [...mixed.filter(f => !old(f)), ...mixed.filter(old)];
 }
 
-const resetButton = `<button data-do="reset" data-confirm="Wirklich?">Zurücksetzen</button>`;
+const resetButton = `<button data-do="reset">Zurücksetzen</button>`;
 
 function viewStart() {
   return `<h1>Filmquiz</h1>
     <p class="soft">Eine knappe Beschreibung. Welcher Film ist es?</p>
     ${storageOk ? "" : "<p><strong>Dieser Browser speichert nichts. Der Spielstand geht beim Schließen verloren.</strong></p>"}
-    <form>
-      <label>Spieler oder Teams, mit Komma getrennt
-        <input id="players" value="${esc(db.names)}" placeholder="Anna, Ben, Team Sofa" autocomplete="off"></label>
-      <button class="main" id="go">Start</button>
-    </form>`;
+    <button class="main" id="go" data-do="start">Start</button>`;
 }
 
 function viewGame(g) {
-  const [title, text] = g.films[g.pos], won = g.won[g.pos] || [];
-  return `<div class="row"><span class="grow">Film ${g.pos + 1} von ${g.films.length}</span>${resetButton}</div>
+  const [title, text] = g.films[g.pos];
+  return `<div class="row"><span class="grow">Film ${g.pos + 1} von ${g.films.length} · <b>${points(g)} gewusst</b></span>${resetButton}</div>
     <div class="card" aria-live="polite"><p>${esc(text)}</p>${g.shown ? `<p class="film">${esc(title)}</p>` : ""}</div>
-    ${g.players.length ? `<p class="soft">${g.shown ? "Wer hat’s gewusst? Antippen gibt einen Punkt, nochmal antippen nimmt ihn zurück." : "Erst raten, dann auflösen."}</p>
-    <div class="players">${g.players.map((n, p) => `<button class="player" id="p${p}" data-do="point" data-p="${p}"
-      aria-pressed="${won.includes(p)}"${g.shown ? "" : " disabled"}><span>${esc(n)}</span><b>${points(g, p)}</b></button>`).join("")}</div>` : ""}
-    <div class="row"><button data-do="back"${g.pos ? "" : " disabled"}>Zurück</button>
-      ${g.shown ? `<button class="main grow" id="go" data-do="next">${g.pos + 1 < g.films.length ? "Nächster Film" : "Zum Ergebnis"}</button>`
-                : `<button class="main grow" id="go" data-do="show">Auflösen</button>`}</div>`;
+    <div class="row">${g.shown
+      ? `<button class="main grow" data-do="yes">Gewusst</button><button class="main grow" data-do="no">Nicht gewusst</button>`
+      : `<button class="main grow" id="go" data-do="show">Auflösen</button>`}</div>
+    ${g.pos ? `<p class="row back"><button data-do="back">Zurück</button></p>` : ""}`;
 }
 
 function viewEnd(g) {
-  const rank = g.players.map((n, p) => ({ n, v: points(g, p) })).sort((a, b) => b.v - a.v);
-  return `<h1>Ergebnis</h1><p class="soft">Alle ${g.films.length} Filme gespielt.</p>
-    <ol>${rank.map(r => { const place = rank.findIndex(x => x.v === r.v) + 1;
-      return `<li class="${place === 1 ? "first" : ""}">${place}. <span>${esc(r.n)}</span><b>${r.v}</b></li>`; }).join("")}</ol>
+  return `<h1>${points(g)} von ${g.films.length} gewusst</h1><p class="soft">Alle Filme gespielt.</p>
     <div class="row"><button data-do="back">Zurück</button>${resetButton}</div>`;
 }
 
-function render(focusId) {
+function render() {
   const g = db.game;
   app.innerHTML = !g ? viewStart() : g.pos < g.films.length ? viewGame(g) : viewEnd(g);
-  document.getElementById(focusId)?.focus({ preventScroll: true });
+  document.getElementById("go")?.focus({ preventScroll: true });
 }
 
-app.addEventListener("submit", e => {
-  e.preventDefault();
-  const players = [...new Set(document.getElementById("players").value.split(",").map(n => n.trim()).filter(Boolean))];
-  db.names = players.join(", ");
-  db.game = { players, films: draw(), pos: 0, shown: false, won: {} };
-  save(); render("go"); scrollTo(0, 0);
-});
-
 app.addEventListener("click", e => {
-  const b = e.target.closest("[data-do]");
+  const b = e.target.closest("[data-do]"), g = db.game;
   if (!b) return;
-  // Zurücksetzen braucht einen zweiten Klick.
-  if (b.dataset.confirm && !b.dataset.armed) {
-    const old = b.textContent;
-    b.dataset.armed = 1;
-    b.textContent = b.dataset.confirm;
-    setTimeout(() => { delete b.dataset.armed; b.textContent = old; }, 3000);
-    return;
-  }
-  const g = db.game;
-  let focus = "go";
   switch (b.dataset.do) {
-    case "reset": db.game = null; break;
+    case "start": db.game = { films: draw(), pos: 0, shown: false, won: {} }; break;
+    case "reset":
+      // Zurücksetzen braucht einen zweiten Klick.
+      if (!b.dataset.armed) {
+        b.dataset.armed = 1;
+        b.textContent = "Wirklich?";
+        setTimeout(() => { delete b.dataset.armed; b.textContent = "Zurücksetzen"; }, 3000);
+        return;
+      }
+      db.game = null; break;
     case "show": {
       g.shown = true;
       const title = g.films[g.pos][0];
       if (!db.seen.includes(title)) db.seen.push(title);
       break;
     }
-    case "next": g.pos++; g.shown = false; break;
-    case "back": g.pos--; g.shown = true; break;
-    case "point": {
-      const p = +b.dataset.p, w = g.won[g.pos] || [];
-      g.won[g.pos] = w.includes(p) ? w.filter(x => x !== p) : [...w, p];
-      focus = b.id;
-    }
+    case "yes": case "no":
+      g.won[g.pos] = b.dataset.do === "yes";
+      g.pos++; g.shown = false; break;
+    // Zurück öffnet den vorigen Film zur Korrektur, seine Wertung wird neu vergeben.
+    case "back": g.pos--; g.shown = true; delete g.won[g.pos]; break;
   }
-  save(); render(focus);
+  save(); render();
 });
 
 // Änderungen aus einem zweiten Tab übernehmen, statt sie zu überschreiben.
 addEventListener("storage", e => { if (e.key === KEY) { load(); render(); } });
 
 load();
-render("go");
+render();
 </script>
 </body>
 </html>

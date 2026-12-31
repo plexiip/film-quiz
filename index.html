@@ -28,6 +28,33 @@ button:disabled{visibility:hidden}
 .bar [data-do=back]{margin-left:-14px}
 .main{min-width:160px;padding:8px 28px;background:var(--ink);color:var(--bg);font-weight:600}
 .main:hover{background:var(--ink);color:var(--bg);opacity:.85}
+.nav{display:flex}
+.nav button{padding:8px 10px}
+.mehr{margin-top:20px}
+input{font:inherit;min-height:52px;width:100%;padding:8px 16px;border:1px solid var(--soft);border-radius:10px;background:var(--bg);color:var(--ink)}
+label{display:block;color:var(--soft)}
+form{display:grid;gap:10px;max-width:420px;width:100%;margin:12px auto 0}
+#guess{grid-template-columns:minmax(0,1fr) auto;max-width:none;margin:0}
+#guess .main{min-width:0}
+#guess.done{display:none}
+.gast #guess.done{display:grid;opacity:.35}
+#msg{min-height:1.5em;margin:6px 0;text-align:center}
+#list{display:grid;gap:2px;margin:8px 0}
+.player{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:44px;padding:4px 14px;border-radius:10px;color:var(--ink);text-align:left}
+.player span{overflow-wrap:anywhere;min-width:0}
+.player b{white-space:nowrap}
+.player small{color:var(--soft)}
+.player.me span{font-weight:700}
+.player.off{opacity:.45}
+button.player{border:1px solid var(--hover)}
+.lobby{gap:14px;justify-content:flex-start}
+#qr{width:min(230px,60vw);margin:auto;border-radius:10px;overflow:hidden;background:#fff;line-height:0}
+.link{overflow-wrap:anywhere}
+.gast .text{font-size:24px;text-align:center;margin:8px 0 16px}
+.gast .film{font-size:26px;text-align:center;margin:0 0 12px;min-height:0}
+.gast .soft{text-align:center}
+.gast .time{font-size:26px}
+@media(max-width:420px){.bar{font-size:15px;gap:4px}.main{min-width:130px}}
 :focus-visible{outline:2px solid var(--ink);outline-offset:3px}
 </style>
 </head>
@@ -243,18 +270,18 @@ const FILME = [
 const SEKUNDEN = 15; // Zeit pro Film, danach erscheint die Antwort
 const KEY = "filmquiz2";
 const app = document.getElementById("app");
-// game: laufendes Spiel oder null. seen: schon aufgelöste Filme.
-let db = { game: null, seen: [] }, storageOk = true;
+// game: laufendes Spiel oder null. seen: schon aufgelöste Filme. room: offener Raum mit Mitspielern.
+let db = { game: null, seen: [], room: null }, storageOk = true;
 
 function load() {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY));
     // Erste Version mit mehreren Sessions: das zuletzt offene Spiel übernehmen.
     const old = !saved && JSON.parse(localStorage.getItem("filmquiz"));
-    if (saved) db = { game: saved.game, seen: saved.seen };
+    if (saved) db = { game: saved.game, seen: saved.seen, room: saved.room || null };
     else if (old?.sessions.length) db = {
       game: old.sessions.find(x => x.id === old.current) || old.sessions.at(-1),
-      seen: [...new Set(old.sessions.flatMap(x => x.films.slice(0, x.pos).map(f => f[0])))] };
+      seen: [...new Set(old.sessions.flatMap(x => x.films.slice(0, x.pos).map(f => f[0])))], room: null };
     // Später ergänzte Filme hinten an ein laufendes Spiel hängen, der Stand bleibt gleich.
     const g = db.game, neu = g ? FILME.filter(f => !g.films.some(x => x[0] === f[0])) : [];
     if (neu.length) { g.films.push(...shuffle(neu)); save(); }
@@ -285,66 +312,97 @@ const resetButton = `<button data-do="reset">Zurücksetzen</button>`;
 function viewStart() {
   return `<div class="stage"><h1>Filmquiz</h1>
     <p class="soft">Eine knappe Beschreibung.<br>Welcher Film ist es?</p>
-    ${storageOk ? "" : "<p>Dieser Browser speichert nichts. Der Spielstand geht beim Schließen verloren.</p>"}</div>
+    ${storageOk ? "" : "<p>Dieser Browser speichert nichts. Der Spielstand geht beim Schließen verloren.</p>"}
+      <p class="mehr"><button data-do="raum">Zusammen spielen</button><button data-do="beitreten">Beitreten</button></p></div>
     <div class="bar"><span></span><button class="main" id="go" data-do="start">Start</button></div>`;
 }
 
 function viewGame(g) {
   const [title, text] = g.films[g.pos];
-  return `<div class="bar"><span class="soft">Film ${g.pos + 1} von ${g.films.length}</span>${resetButton}</div>
+  return `<div class="bar"><span class="soft">Film ${g.pos + 1} von ${g.films.length}</span><span class="nav"><button data-do="raum">${db.room ? `Raum ${db.room.code}` : "Einladen"}</button>${resetButton}</span></div>
     <div class="stage${g.shown ? " shown" : ""}" aria-live="polite"><p class="text">${esc(text)}</p>
       ${g.shown ? `<p class="film">${esc(title)}</p>` : `<p class="film time" id="time" role="timer" aria-live="off">${SEKUNDEN}</p>`}</div>
+    ${db.room ? `${db.room.players.host && !g.shown ? answerForm : ""}<div id="list">${listHTML(raum.list("host"), g.shown)}</div>` : ""}
     <div class="bar"><button data-do="back"${g.pos ? "" : " disabled"}>Zurück</button>
       <button class="main" id="go" data-do="next">Weiter</button></div>`;
 }
 
 function viewEnd(g) {
   return `<div class="stage"><h1>Geschafft!</h1><p class="soft">Alle ${g.films.length} Filme gespielt.</p></div>
+    ${db.room ? `<div id="list">${listHTML(raum.list("host"))}</div>` : ""}
     <div class="bar"><button data-do="back">Zurück</button>${resetButton}</div>`;
 }
 
 let timer, autoShown = 0;
+function autoShow() {
+  document.getElementById("go").click();
+  autoShown = Date.now();
+}
 function startTimer() {
-  const end = Date.now() + SEKUNDEN * 1000;
+  const end = raum.deadline = Date.now() + SEKUNDEN * 1000;
   timer = setInterval(() => {
     const left = Math.ceil((end - Date.now()) / 1000), el = document.getElementById("time");
     if (left > 0) {
       el.textContent = left;
       el.classList.toggle("low", left <= 5);
-    } else {
-      document.getElementById("go").click();
-      autoShown = Date.now();
-    }
+    } else if (db.room && Date.now() < end + NACHFRIST) {
+      el.textContent = 0;
+      hostSend();
+    } else autoShow();
   }, 200);
 }
 
 function render() {
   clearInterval(timer);
-  const g = db.game;
-  app.innerHTML = !g ? viewStart() : g.pos < g.films.length ? viewGame(g) : viewEnd(g);
+  const g = db.game, lobby = db.room?.lobby;
+  app.innerHTML = lobby ? viewLobby() : !g ? viewStart() : g.pos < g.films.length ? viewGame(g) : viewEnd(g);
+  if (lobby) malQR();
   if (document.getElementById("time")) startTimer();
+  if (db.room) {
+    if (g && !lobby && g.pos < g.films.length && !g.shown && db.room.players.host) {
+      if (db.room.players.host.won[g.pos]) raum.hostMsg(true); else document.getElementById("answer").focus();
+    }
+    raum.broadcast();
+  }
 }
 
 app.addEventListener("click", e => {
   const b = e.target.closest("[data-do]"), g = db.game;
-  if (!b) return;
+  if (!b || gast.aktiv) return;
   switch (b.dataset.do) {
     case "start": db.game = { films: draw(), pos: 0, shown: false }; break;
-    case "reset":
-      // Zurücksetzen braucht einen zweiten Klick.
+    case "reset": case "zu":
+      // Zurücksetzen und Raum schließen brauchen einen zweiten Klick.
       if (!b.dataset.armed) {
+        const text = b.textContent;
         b.dataset.armed = 1;
         b.textContent = "Wirklich?";
-        setTimeout(() => { delete b.dataset.armed; b.textContent = "Zurücksetzen"; }, 3000);
+        setTimeout(() => { delete b.dataset.armed; b.textContent = text; }, 3000);
         return;
       }
-      db.game = null; break;
+      if (b.dataset.do === "zu") { raum.close(); break; }
+      db.game = null;
+      if (db.room) {
+        db.room.lobby = true;
+        for (const p of Object.values(db.room.players)) { p.won = {}; p.guess = ""; }
+      }
+      break;
+    case "raum":
+      if (!db.room) return raum.open();
+      db.room.lobby = true; break;
+    case "beitreten": gast.start(""); return;
+    case "los":
+      raum.hostName(document.getElementById("hostname").value);
+      db.room.lobby = false;
+      if (!db.game) { db.game = { films: draw(), pos: 0, shown: false }; raum.neueFrage(); }
+      break;
+    case "punkt": raum.punkt(b.dataset.id); break;
     // Erst die Antwort zeigen, beim nächsten Druck den nächsten Film.
     case "next": {
       // Wer genau beim Ablauf der Zeit drückt, soll die Antwort nicht überspringen.
       if (Date.now() - autoShown < 700) return;
       const title = g.films[g.pos][0];
-      if (g.shown) { g.pos++; g.shown = false; break; }
+      if (g.shown) { g.pos++; g.shown = false; if (db.room) raum.neueFrage(); break; }
       g.shown = true;
       if (!db.seen.includes(title)) db.seen.push(title);
       break;
@@ -356,16 +414,24 @@ app.addEventListener("click", e => {
 
 // Leertaste, Enter und Pfeil rechts blättern weiter, solange kein Knopf fokussiert ist.
 addEventListener("keydown", e => {
-  if (e.repeat || document.activeElement !== document.body || ![" ", "Enter", "ArrowRight"].includes(e.key)) return;
+  if (gast.aktiv || e.repeat || document.activeElement !== document.body || ![" ", "Enter", "ArrowRight"].includes(e.key)) return;
   e.preventDefault();
   document.getElementById("go")?.click();
 });
 
 // Änderungen aus einem zweiten Tab übernehmen, statt sie zu überschreiben.
-addEventListener("storage", e => { if (e.key === KEY) { load(); render(); } });
-
-load();
-render();
+addEventListener("storage", e => { if (e.key === KEY && !gast.aktiv && !db.room) { load(); render(); } });
+</script>
+<script src="antworten.js"></script>
+<script src="gemeinsam.js"></script>
+<script>
+// Mit Raum-Code in der Adresse (#ABCD) als Mitspieler starten, sonst das eigene Spiel laden.
+if (/^#[A-Za-z]{4}$/.test(location.hash)) gast.start(location.hash.slice(1).toUpperCase());
+else {
+  load();
+  render();
+  if (db.room) raum.connect();
+}
 </script>
 </body>
 </html>

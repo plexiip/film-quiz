@@ -1,12 +1,13 @@
 // Zusammen spielen: Das Gerät mit dem Raum (Spielleiter) hält Spiel und Punkte, alle anderen
-// verbinden sich direkt damit (WebRTC). Der öffentliche PeerJS-Server vermittelt nur die Verbindung.
+// verbinden sich damit: direkt (WebRTC, vermittelt von PeerJS) oder über einen Vermittler (relais.js).
+// Beide Wege werden gleichzeitig versucht, der schnellere gewinnt.
 const PREFIX = "filmquiz-raum-";
 const PEER = window.PEER_OPTIONS || {}; // nur für Tests überschrieben
 const NACHFRIST = 900; // ms nach Ablauf, damit noch abgeschickte Antworten ankommen
-const code4 = () => Array.from({ length: 4 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ"[Math.floor(Math.random() * 24)]).join("");
-const script = src => new Promise((ok, no) => {
-  if (document.querySelector(`script[src="${src}"]`)) return ok();
-  const s = Object.assign(document.createElement("script"), { src, onload: ok, onerror: () => { s.remove(); no(); } });
+const neuerCode = () => Array.from({ length: 6 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ"[Math.floor(Math.random() * 24)]).join("");
+const geladen = {};
+const script = src => geladen[src] ||= new Promise((ok, no) => {
+  const s = Object.assign(document.createElement("script"), { src, onload: ok, onerror: () => { s.remove(); delete geladen[src]; no(); } });
   document.head.append(s);
 });
 const el = id => document.getElementById(id);
@@ -31,16 +32,28 @@ const raum = {
   peer: null, status: "", conns: new Map(), deadline: 0, retry: 0,
 
   async open() {
-    db.room = { code: code4(), players: {}, lobby: true };
-    save(); render(); this.connect();
+    db.room = { code: neuerCode(), players: {}, lobby: true };
+    save(); render(); this.connect(); this.relais();
   },
   close() {
     this.broadcast("zu");
+    this.relaisZu?.(); this.relaisZu = null;
     const peer = this.peer;
-    this.peer = null; this.conns.clear(); db.room = null;
+    this.peer = null; this.conns.clear(); this.relaisOffen = false; db.room = null;
     setTimeout(() => peer?.destroy(), 500);
   },
-  setStatus(t) { this.status = t; if (el("status")) el("status").textContent = t; },
+  async relais() {
+    this.relaisZu?.(); this.relaisZu = null;
+    const code = db.room.code;
+    try {
+      const zu = await relaisHost(code, () => { if (db.room?.code === code) { this.relaisOffen = true; this.setStatus("Raum ist offen."); } }, (c, m) => this.data(c, m));
+      if (db.room?.code === code) this.relaisZu = zu; else zu();
+    } catch { setTimeout(() => { if (db.room?.code === code && !this.relaisZu) this.relais(); }, 5000); }
+  },
+  setStatus(t) {
+    if (this.relaisOffen && db.room) t = "Raum ist offen."; // ein Weg reicht
+    this.status = t; if (el("status")) el("status").textContent = t;
+  },
   again() {
     clearTimeout(this.retry);
     this.retry = setTimeout(() => {
@@ -65,9 +78,6 @@ const raum = {
     peer.on("disconnected", () => { if (this.peer === peer) this.again(); });
     peer.on("error", e => {
       if (this.peer !== peer) return;
-      if (e.type === "unavailable-id" && !this.war && !Object.keys(db.room.players).some(id => id !== "host")) {
-        db.room.code = code4(); save(); render();
-      }
       if (e.type !== "peer-unavailable" && e.type !== "webrtc") { this.setStatus("Verbindung wird neu versucht …"); this.again(); }
     });
   },
@@ -77,7 +87,12 @@ const raum = {
   data(c, m) {
     if (!db.room || !m || typeof m !== "object") return;
     c.live = Date.now();
-    if (m.t === "ping") c.send({ t: "pong" });
+    if (m.t === "ping") {
+      if (!c.pid) return c.send({ t: "wer" }); // Spielleiter hat neu geladen: Mitspieler meldet sich neu an
+      if (!this.conns.has(c.pid) && db.room.players[c.pid]) { this.conns.set(c.pid, c); this.update(); }
+      c.send({ t: "pong" });
+      if (m.key !== this.key()) this.broadcast(); // Mitspieler hat etwas verpasst
+    }
     else if (m.t === "join") this.join(c, m);
     else if (m.t === "guess" && c.pid) this.guess(c.pid, m.text, m.pos, c);
   },
@@ -132,9 +147,13 @@ const raum = {
     if (el("list")) el("list").innerHTML = listHTML(this.list("host"), !!db.game?.shown && !db.room.lobby);
     this.broadcast();
   },
-  broadcast(phase) {
+  phase() {
     const g = db.game;
-    phase ||= db.room.lobby || !g ? "lobby" : g.pos >= g.films.length ? "ende" : g.shown ? "antwort" : "frage";
+    return db.room.lobby || !g ? "lobby" : g.pos >= g.films.length ? "ende" : g.shown ? "antwort" : "frage";
+  },
+  key() { const p = this.phase(); return p + (p === "frage" || p === "antwort" ? db.game.pos : ""); },
+  broadcast(phase = this.phase()) {
+    const g = db.game;
     const m = { t: "state", phase };
     if (phase === "frage" || phase === "antwort") {
       Object.assign(m, { pos: g.pos, total: g.films.length, text: g.films[g.pos][1] });
@@ -178,7 +197,7 @@ function malQR() {
 
 // ---------------------------------------------------------------- Mitspieler
 const gast = {
-  aktiv: false, code: "", name: "", peer: null, conn: null, live: 0, key: "", end: 0, state: null, sent: "", ok: false,
+  aktiv: false, code: "", name: "", peer: null, conn: null, wege: [], versuch: 0, live: 0, key: "", end: 0, state: null, sent: "", ok: false,
 
   start(code) {
     this.aktiv = true; this.code = code;
@@ -190,7 +209,7 @@ const gast = {
     if (id && this.name && this.code) return this.los(); // Seite neu geladen: direkt wieder rein
     app.innerHTML = `<div class="stage"><h1>Filmquiz</h1><form id="join">
       ${code ? `<p class="soft">Raum ${esc(code)}</p>` : `<label for="code">Raum-Code</label>
-        <input id="code" maxlength="4" required autocomplete="off" autocapitalize="characters" spellcheck="false">`}
+        <input id="code" maxlength="6" required autocomplete="off" autocapitalize="characters" spellcheck="false">`}
       <label for="name">Dein Name</label><input id="name" maxlength="20" required autocomplete="off" value="${esc(this.name)}">
       <button class="main">Beitreten</button></form></div>`;
   },
@@ -201,31 +220,50 @@ const gast = {
     setInterval(() => this.tick(), 200);
     setInterval(() => {
       if (this.vorbei) return;
-      if (this.conn?.open) this.conn.send({ t: "ping" });
-      if (Date.now() - this.live > 10000) this.connect();
+      const still = Date.now() - this.live;
+      if (this.conn) {
+        if (still > 10000) this.connect(); else this.conn.send({ t: "ping", key: this.key });
+      } else {
+        if (still > 8000) this.hinweis(`Raum ${this.code} nicht erreichbar. Neuer Versuch …`);
+        if (still > 25000) this.connect();
+      }
     }, 3000);
   },
   hinweis(t) { el("wo").textContent = t; },
   async connect() {
-    this.live = Date.now(); // Startpunkt für den nächsten Versuch
-    this.peer?.destroy();
-    try { await script("lib/peerjs.min.js"); } catch { return this.hinweis("Keine Internetverbindung."); }
+    const n = ++this.versuch;
+    this.live = Date.now();
+    this.schliessen();
     if (this.state) this.hinweis("Verbinde neu …");
-    const peer = this.peer = new Peer(undefined, PEER);
+    // Der erste Weg, der steht, wird benutzt. Alle anderen werden geschlossen.
+    const offen = c => {
+      if (n !== this.versuch || this.conn) return c.close();
+      this.conn = c; this.live = Date.now();
+      this.wege.forEach(w => { if (w !== c) w.close(); });
+      this.wege = [c];
+      this.join();
+    };
+    const data = (c, m) => { if (c === this.conn) { this.live = Date.now(); this.data(m); } };
+    relaisGast(this.code, offen, data).then(l => l.forEach(c => {
+      if (n !== this.versuch || (this.conn && this.conn !== c)) c.close(); else if (c !== this.conn) this.wege.push(c);
+    })).catch(() => {});
+    try { await script("lib/peerjs.min.js"); } catch { return; }
+    if (n !== this.versuch || this.conn) return;
+    const peer = new Peer(undefined, PEER), weg = { close: () => peer.destroy(), send: m => { if (dc?.open) dc.send(m); } };
+    let dc;
+    this.wege.push(weg);
     peer.on("open", () => {
-      if (this.peer !== peer) return;
-      const c = this.conn = peer.connect(PREFIX + this.code, { reliable: true, serialization: "json" });
-      c.on("open", () => c.send({ t: "join", id: this.id, name: this.name }));
-      c.on("data", m => { this.live = Date.now(); this.data(m); });
-      c.on("close", () => { if (this.conn === c && !this.vorbei) { this.hinweis("Verbinde neu …"); this.live = Date.now() - 8000; } });
+      dc = peer.connect(PREFIX + this.code, { reliable: true, serialization: "json" });
+      dc.on("open", () => offen(weg));
+      dc.on("data", m => data(weg, m));
+      dc.on("close", () => { if (this.conn === weg && !this.vorbei) this.connect(); });
     });
-    peer.on("error", e => {
-      if (this.peer !== peer || this.vorbei) return;
-      this.hinweis(e.type === "peer-unavailable" ? `Raum ${this.code} nicht gefunden. Neuer Versuch …` : "Verbinde neu …");
-      this.live = Date.now() - 7000;
-    });
+    peer.on("error", () => {}); // der andere Weg läuft weiter, sonst greift der nächste Versuch
   },
+  schliessen() { this.wege.forEach(w => w.close()); this.wege = []; this.conn = null; },
+  join() { this.conn.send({ t: "join", id: this.id, name: this.name }); },
   data(m) {
+    if (m.t === "wer") this.join();
     if (m.t === "res" && m.pos === this.state?.pos) {
       if (m.ok) { this.ok = true; el("guess").classList.add("done"); }
       else if (this.state.phase === "frage") el("answer").select();
@@ -234,7 +272,7 @@ const gast = {
     if (m.t !== "state") return;
     this.state = m;
     if (m.phase === "frage") this.end = Date.now() + m.left;
-    const ich = m.list.find(p => p.me), key = m.phase + m.pos;
+    const ich = m.list.find(p => p.me), key = m.phase + (m.pos ?? "");
     this.hinweis(m.total ? `Film ${m.pos + 1} von ${m.total}` : `Raum ${this.code}`);
     el("list").innerHTML = listHTML(m.list);
     if (key !== this.key) {
@@ -255,17 +293,17 @@ const gast = {
       el("guess").classList.add("done");
       el("msg").textContent = ich?.ok ? "Punkt für dich!" : "Diesmal kein Punkt.";
     }
-    if (m.phase === "zu") { this.vorbei = true; this.peer.destroy(); }
+    if (m.phase === "zu") { this.vorbei = true; this.schliessen(); }
   },
   tick() {
     const f = this.state?.phase === "frage", left = Math.max(0, Math.ceil((this.end - Date.now()) / 1000));
     el("time").textContent = f ? left : "";
     el("time").classList.toggle("low", left <= 5);
-    if (f && !left) this.send(); // angefangene Antwort beim Ablauf mitnehmen
+    if (f && !left && el("answer").value.trim() !== this.sent) this.send(); // angefangene Antwort beim Ablauf mitnehmen
   },
   send() {
     const text = el("answer").value.trim();
-    if (!text || text === this.sent || this.ok || this.state?.phase !== "frage" || !this.conn?.open) return;
+    if (!text || this.ok || this.state?.phase !== "frage" || !this.conn) return;
     this.sent = text;
     this.conn.send({ t: "guess", pos: this.state.pos, text });
   }
@@ -287,9 +325,9 @@ document.addEventListener("submit", e => {
   }
 });
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState !== "visible" || !(gast.aktiv ? gast.conn : db.room)) return;
+  if (document.visibilityState !== "visible" || !(gast.aktiv ? gast.versuch : db.room)) return;
   wachBleiben();
-  if (gast.aktiv && !gast.vorbei && (!gast.conn?.open || Date.now() - gast.live > 5000)) gast.connect();
+  if (gast.aktiv && !gast.vorbei && (!gast.conn || Date.now() - gast.live > 5000)) gast.connect();
 });
 // Tippen auf OK lässt die Handytastatur offen.
 document.addEventListener("pointerdown", e => { if (e.target.closest("#guess button")) e.preventDefault(); });

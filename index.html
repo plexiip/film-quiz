@@ -422,15 +422,16 @@ addEventListener("keydown", e => {
 // Änderungen aus einem zweiten Tab übernehmen, statt sie zu überschreiben.
 addEventListener("storage", e => { if (e.key === KEY && !gast.aktiv && !db.room) { load(); render(); } });
 </script>
-<script src="antworten.js"></script>
-<script src="gemeinsam.js"></script>
+<script src="antworten.js?v=2"></script>
+<script src="relais.js?v=2"></script>
+<script src="gemeinsam.js?v=2"></script>
 <script>
 // Mit Raum-Code in der Adresse (#ABCD) als Mitspieler starten, sonst das eigene Spiel laden.
-if (/^#[A-Za-z]{4}$/.test(location.hash)) gast.start(location.hash.slice(1).toUpperCase());
+if (/^#[A-Za-z]{4,6}$/.test(location.hash)) gast.start(location.hash.slice(1).toUpperCase());
 else {
   load();
   render();
-  if (db.room) raum.connect();
+  if (db.room) { raum.connect(); raum.relais(); }
 }
 </script>
 </body>

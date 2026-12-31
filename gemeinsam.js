@@ -17,12 +17,13 @@ async function wachBleiben() {
 
 function listHTML(list, buttons) {
   return list.map(p => {
-    const inner = `<span>${esc(p.name)}${p.guess ? ` <small>„${esc(p.guess)}“</small>` : ""}</span><b>${p.ok ? "✓ " : ""}${p.pts}</b>`;
+    const inner = `<span>${esc(p.name)}${p.guess ? ` <small>„${esc(p.guess)}“</small>` : ""}</span><b>${p.da ? "<small>Antwort da</small> " : ""}${p.ok ? "✓ " : ""}${p.pts}</b>`;
     const cls = `player${p.on ? "" : " off"}${p.me ? " me" : ""}`;
     return buttons ? `<button class="${cls}" data-do="punkt" data-id="${esc(p.id)}" aria-pressed="${p.ok}">${inner}</button>`
       : `<div class="${cls}">${inner}</div>`;
   }).join("");
 }
+const WARTEN = "Abgeschickt. Warten auf die anderen …";
 const answerForm = `<form id="guess"><input id="answer" aria-label="Deine Antwort" placeholder="Welcher Film?" maxlength="80"
   autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="send"><button class="main">OK</button></form>
   <p id="msg" class="soft" role="status"></p>`;
@@ -82,7 +83,7 @@ const raum = {
     });
   },
   gone(c) {
-    if (c.pid && this.conns.get(c.pid) === c) { this.conns.delete(c.pid); this.update(); }
+    if (c.pid && this.conns.get(c.pid) === c) { this.conns.delete(c.pid); this.update(); this.alleDa(); }
   },
   data(c, m) {
     if (!db.room || !m || typeof m !== "object") return;
@@ -94,7 +95,7 @@ const raum = {
       if (m.key !== this.key()) this.broadcast(); // Mitspieler hat etwas verpasst
     }
     else if (m.t === "join") this.join(c, m);
-    else if (m.t === "guess" && c.pid) this.guess(c.pid, m.text, m.pos, c);
+    else if (m.t === "guess" && c.pid) this.guess(c.pid, m.text, m.pos);
   },
   join(c, m) {
     const players = db.room.players, id = String(m.id).slice(0, 40);
@@ -116,29 +117,33 @@ const raum = {
     save(); this.update();
   },
   frage() { const g = db.game; return !!g && !db.room.lobby && g.pos < g.films.length && !g.shown; },
-  guess(id, text, pos, c) {
+  guess(id, text, pos) {
     const g = db.game, p = db.room.players[id];
     text = String(text ?? "").trim().slice(0, 80);
-    if (!p || !text || !this.frage() || pos !== g.pos || p.won[pos]) return;
+    if (!p || !text || !this.frage() || pos !== g.pos || p.guess) return; // eine Antwort pro Film
     p.guess = text;
-    const ok = richtig(text, g.films[pos][0]);
-    if (ok) p.won[pos] = 1;
+    if (richtig(text, g.films[pos][0])) p.won[pos] = 1; else delete p.won[pos];
     save();
-    c?.send({ t: "res", ok, pos });
-    if (id === "host") this.hostMsg(ok);
-    if (!ok) return;
-    this.update();
-    const da = Object.keys(db.room.players).filter(k => k === "host" || this.conns.has(k));
-    if (da.every(k => db.room.players[k].won[pos])) autoShow(); // alle haben es, nicht weiter warten
+    if (id === "host") this.hostFertig();
+    this.update(); this.alleDa();
   },
-  hostMsg(ok) {
-    if (el("msg")) el("msg").textContent = ok ? "Richtig!" : "Leider nein. Versuch’s nochmal.";
-    if (ok) el("guess").classList.add("done"); else el("answer")?.select();
+  // Sobald alle Verbundenen geantwortet haben, wird aufgelöst.
+  alleDa() {
+    if (!db.room || !this.frage()) return;
+    const da = Object.keys(db.room.players).filter(k => k === "host" || this.conns.has(k));
+    if (da.length && da.every(k => db.room.players[k].guess)) autoShow();
+  },
+  hostFertig() {
+    el("guess").classList.add("done");
+    el("msg").textContent = WARTEN;
+    el("answer").blur();
   },
   list(me) {
-    const g = db.game, zeigen = !db.room.lobby && !!g && (g.shown || g.pos >= g.films.length);
-    const l = Object.entries(db.room.players).map(([id, p]) => ({ id, name: p.name, pts: Object.keys(p.won).length,
-      ok: !db.room.lobby && !!g && !!p.won[g.pos], guess: zeigen ? p.guess : "", on: id === "host" || this.conns.has(id), me: id === me }));
+    const g = db.game, frage = this.frage(), zeigen = !db.room.lobby && !!g && !frage;
+    // Während der Frage nur zeigen, wer geantwortet hat, nicht ob es stimmt.
+    const l = Object.entries(db.room.players).map(([id, p]) => ({ id, name: p.name,
+      pts: Object.keys(p.won).filter(i => !frage || +i !== g.pos).length, da: frage && !!p.guess,
+      ok: zeigen && !!p.won[g.pos], guess: zeigen ? p.guess : "", on: id === "host" || this.conns.has(id), me: id === me }));
     return this.frage() ? l : l.sort((a, b) => b.pts - a.pts);
   },
   // Spielerliste hier und auf allen Handys auffrischen, ohne die eigene Eingabe zu stören
@@ -161,7 +166,7 @@ const raum = {
     }
     for (const [id, c] of this.conns) if (c.open) c.send({ ...m, list: this.list(id).map(({ id, ...p }) => p) });
   },
-  neueFrage() { for (const p of Object.values(db.room.players)) p.guess = ""; },
+  neueFrage() { for (const p of Object.values(db.room.players)) { p.guess = ""; delete p.won[db.game.pos]; } },
   punkt(id) {
     const p = db.room.players[id], pos = db.game.pos;
     if (p?.won[pos]) delete p.won[pos]; else if (p) p.won[pos] = 1;
@@ -197,7 +202,7 @@ function malQR() {
 
 // ---------------------------------------------------------------- Mitspieler
 const gast = {
-  aktiv: false, code: "", name: "", peer: null, conn: null, wege: [], versuch: 0, live: 0, key: "", end: 0, state: null, sent: "", ok: false,
+  aktiv: false, code: "", name: "", peer: null, conn: null, wege: [], versuch: 0, live: 0, key: "", end: 0, state: null, fertig: false,
 
   start(code) {
     this.aktiv = true; this.code = code;
@@ -264,11 +269,6 @@ const gast = {
   join() { this.conn.send({ t: "join", id: this.id, name: this.name }); },
   data(m) {
     if (m.t === "wer") this.join();
-    if (m.t === "res" && m.pos === this.state?.pos) {
-      if (m.ok) { this.ok = true; el("guess").classList.add("done"); }
-      else if (this.state.phase === "frage") el("answer").select();
-      el("msg").textContent = m.ok ? "Richtig!" : "Leider nein. Versuch’s nochmal.";
-    }
     if (m.t !== "state") return;
     this.state = m;
     if (m.phase === "frage") this.end = Date.now() + m.left;
@@ -280,14 +280,18 @@ const gast = {
       const spiel = m.phase === "frage" || m.phase === "antwort";
       el("eingabe").hidden = !spiel;
       if (m.phase === "frage") {
-        this.sent = ""; this.ok = !!ich?.ok;
-        el("answer").value = ""; el("msg").textContent = this.ok ? "Richtig!" : "";
-        el("guess").classList.toggle("done", this.ok);
+        this.fertig = false;
+        el("answer").value = ""; el("msg").textContent = "";
+        el("guess").classList.remove("done");
       }
       el("stage").innerHTML = m.phase === "lobby" ? `<p class="text">Du bist dabei, ${esc(ich?.name || this.name)}!</p><p class="soft">Gleich geht’s los.</p>`
         : m.phase === "ende" ? `<p class="text">Geschafft!</p>`
         : m.phase === "zu" ? `<p class="text">Der Raum wurde geschlossen.</p><p class="soft">Danke fürs Mitspielen!</p>`
         : `<p class="text">${esc(m.text)}</p>${m.title ? `<p class="film">${esc(m.title)}</p>` : ""}`;
+    }
+    if (m.phase === "frage" && ich?.da && !this.fertig) {
+      this.fertig = true;
+      el("guess").classList.add("done"); el("msg").textContent = WARTEN;
     }
     if (m.phase === "antwort") {
       el("guess").classList.add("done");
@@ -299,12 +303,11 @@ const gast = {
     const f = this.state?.phase === "frage", left = Math.max(0, Math.ceil((this.end - Date.now()) / 1000));
     el("time").textContent = f ? left : "";
     el("time").classList.toggle("low", left <= 5);
-    if (f && !left && el("answer").value.trim() !== this.sent) this.send(); // angefangene Antwort beim Ablauf mitnehmen
+    if (f && !left) this.send(); // angefangene Antwort beim Ablauf mitnehmen
   },
   send() {
     const text = el("answer").value.trim();
-    if (!text || this.ok || this.state?.phase !== "frage" || !this.conn) return;
-    this.sent = text;
+    if (!text || this.fertig || this.state?.phase !== "frage" || !this.conn) return;
     this.conn.send({ t: "guess", pos: this.state.pos, text });
   }
 };
@@ -324,6 +327,16 @@ document.addEventListener("submit", e => {
     gast.los();
   }
 });
+// Bei offener Handytastatur bleibt nur ein kleiner Bereich sichtbar. Die Seite wird genau darauf eingepasst,
+// damit Beschreibung und Textfeld zusammen zu sehen sind.
+function einpassen() {
+  const v = window.visualViewport, eng = !!v && v.scale < 1.05 && v.height < 480 && document.activeElement?.id === "answer";
+  document.body.classList.toggle("eng", eng);
+  app.style.height = eng ? v.height + "px" : "";
+  app.style.top = eng ? v.offsetTop + "px" : "";
+}
+for (const e of ["resize", "scroll"]) window.visualViewport?.addEventListener(e, einpassen);
+for (const e of ["focusin", "focusout"]) document.addEventListener(e, () => setTimeout(einpassen));
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible" || !(gast.aktiv ? gast.versuch : db.room)) return;
   wachBleiben();

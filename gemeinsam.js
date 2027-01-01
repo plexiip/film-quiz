@@ -156,13 +156,13 @@ const raum = {
     const g = db.game;
     return db.room.lobby || !g ? "lobby" : g.pos >= g.films.length ? "ende" : g.shown ? "antwort" : "frage";
   },
-  key() { const p = this.phase(); return p + (p === "frage" || p === "antwort" ? db.game.pos : ""); },
+  key() { const p = this.phase(); return p + (p === "frage" || p === "antwort" ? db.game.pos : "") + (p === "frage" && db.game.pause ? "p" : ""); },
   broadcast(phase = this.phase()) {
     const g = db.game;
     const m = { t: "state", phase };
     if (phase === "frage" || phase === "antwort") {
       Object.assign(m, { pos: g.pos, total: g.films.length, text: g.films[g.pos][1] });
-      if (phase === "antwort") m.title = g.films[g.pos][0]; else m.left = this.deadline - Date.now();
+      if (phase === "antwort") m.title = g.films[g.pos][0]; else { m.left = g.pause || this.deadline - Date.now(); m.pause = !!g.pause; }
     }
     for (const [id, c] of this.conns) if (c.open) c.send({ ...m, list: this.list(id).map(({ id, ...p }) => p) });
   },
@@ -227,7 +227,7 @@ const gast = {
       if (this.vorbei) return;
       const still = Date.now() - this.live;
       if (this.conn) {
-        if (still > 10000) this.connect(); else this.conn.send({ t: "ping", key: this.key });
+        if (still > 10000) this.connect(); else this.conn.send({ t: "ping", key: this.key + (this.state?.pause ? "p" : "") });
       } else {
         if (still > 8000) this.hinweis(`Raum ${this.code} nicht erreichbar. Neuer Versuch …`);
         if (still > 25000) this.connect();
@@ -300,8 +300,9 @@ const gast = {
     if (m.phase === "zu") { this.vorbei = true; this.schliessen(); }
   },
   tick() {
-    const f = this.state?.phase === "frage", left = Math.max(0, Math.ceil((this.end - Date.now()) / 1000));
-    el("time").textContent = f ? left : "";
+    const f = this.state?.phase === "frage", pause = f && this.state.pause;
+    const ms = pause ? this.state.left : this.end - Date.now(), left = Math.max(0, Math.ceil(ms / 1000));
+    el("time").textContent = f ? zeit(Math.max(0, ms), pause) : "";
     el("time").classList.toggle("low", left <= 5);
     if (f && !left) this.send(); // angefangene Antwort beim Ablauf mitnehmen
   },
